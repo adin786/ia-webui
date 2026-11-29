@@ -232,13 +232,7 @@ class Inbox:
         item, file = parse_link(url, self.destinations[key])
         with self.lock:
             active = [job for job in self.jobs if job["status"] in ACTIVE]
-            if len(active) >= 20:
-                raise JobError("Queue is full. Wait for a download to finish.")
-            if any(
-                (job["item"], job["file"], job["destination"]) == (item, file, key)
-                for job in active
-            ):
-                raise JobError("This file is already queued.")
+            self.check_queue_capacity(active, item, file, key)
             history = [job for job in self.jobs if job["status"] not in ACTIVE][-30:]
             self.jobs = history + active
             self.jobs.append(
@@ -254,6 +248,14 @@ class Inbox:
             )
             self.save()
             self.lock.notify()
+
+    def check_queue_capacity(self, active, item, file, key):
+        if len(active) >= 20:
+            raise JobError("Queue is full. Wait for a download to finish.")
+        if any(
+            (job["item"], job["file"], job["destination"]) == (item, file, key) for job in active
+        ):
+            raise JobError("This file is already queued.")
 
     def snapshot(self):
         with self.lock:
@@ -310,6 +312,20 @@ class Inbox:
             job = next((job for job in self.jobs if job["id"] == job_id), None)
             if job is None:
                 raise JobError("Download not found.")
+            if action == "retry":
+                if job["status"] != "failed":
+                    raise JobError("Only failed downloads can be retried.")
+                key = job["destination"]
+                if key not in self.destinations:
+                    raise JobError("This destination is no longer configured.")
+                active = [candidate for candidate in self.jobs if candidate["status"] in ACTIVE]
+                self.check_queue_capacity(active, job["item"], job["file"], key)
+                job.update(status="queued", progress=None, message="", interruptions=0)
+                self.jobs.remove(job)
+                self.jobs.append(job)
+                self.save()
+                self.lock.notify()
+                return
             status = TRANSITIONS.get(job["status"], {}).get(action)
             if status is None:
                 raise JobError("This action is not available for the current download state.")
@@ -586,7 +602,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(404, {"error": "Not found."})
 
     def do_POST(self):
-        control = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(pause|resume|cancel)", self.path)
+        control = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(pause|resume|cancel|retry)", self.path)
         history = re.fullmatch(r"/api/history(?:/([a-f0-9]{32}))?/clear", self.path)
         if (
             not control
@@ -681,9 +697,6 @@ def load_config(path):
     if not path:
         return {}
     file = Path(path)
-    # Legacy deployments can continue using their existing JSON settings.
-    if file.suffix.lower() == ".json":
-        return json.loads(file.read_text())
     with file.open("rb") as stream:
         return tomllib.load(stream)
 

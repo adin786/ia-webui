@@ -2,6 +2,7 @@ import http.client
 import json
 import tempfile
 import threading
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -62,7 +63,7 @@ class InboxTests(unittest.TestCase):
             ("example", "README"),
         )
 
-    def test_loads_toml_and_legacy_json(self):
+    def test_settings_are_toml_only(self):
         toml = self.root / "ia-webui.toml"
         toml.write_text(
             'default_destination = "documents"\n'
@@ -77,9 +78,24 @@ class InboxTests(unittest.TestCase):
         options, key, show, _ = load_destinations(self.downloads, config)
         self.assertEqual(options[key].extensions, {".pdf", ".epub"})
         self.assertFalse(show)
-        legacy = self.root / "config.json"
-        legacy.write_text(json.dumps(config))
-        self.assertEqual(load_config(legacy), config)
+        invalid = self.root / "config.json"
+        invalid.write_text(json.dumps(config))
+        with self.assertRaises(tomllib.TOMLDecodeError):
+            load_config(invalid)
+
+    def test_retry_uses_same_file_and_destination_at_end_of_queue(self):
+        self.inbox.add(LINK, "documents")
+        failed = self.inbox.jobs[0]
+        self.inbox.update(failed, status="failed", message="test error", interruptions=2)
+        self.inbox.add(LINK, "general")
+        self.inbox.control(failed["id"], "retry")
+        self.assertIs(self.inbox.jobs[-1], failed)
+        self.assertEqual(failed["destination"], "documents")
+        self.assertEqual(failed["status"], "queued")
+        self.assertEqual(failed["message"], "")
+        self.assertEqual(failed["interruptions"], 0)
+        with self.assertRaisesRegex(JobError, "Only failed"):
+            self.inbox.control(failed["id"], "retry")
 
     def test_rejects_other_hosts_and_unsafe_paths(self):
         for url in (
@@ -217,6 +233,10 @@ class InboxTests(unittest.TestCase):
                 self.assertEqual(json.loads(payload)["default"], "general")
                 self.assertEqual(request("POST", "/api/jobs", {"url": LINK}, cookie=cookie)[0], 202)
                 self.assertEqual(request("POST", "/api/history/clear", {}, cookie=cookie)[0], 200)
+                self.assertEqual(self.inbox.jobs[0]["status"], "queued")
+                self.inbox.update(self.inbox.jobs[0], status="failed")
+                retry_path = f"/api/jobs/{self.inbox.jobs[0]['id']}/retry"
+                self.assertEqual(request("POST", retry_path, {}, cookie=cookie)[0], 200)
                 self.assertEqual(self.inbox.jobs[0]["status"], "queued")
                 self.assertEqual(request("POST", "/api/logout", {}, cookie=cookie)[0], 200)
                 self.assertEqual(request("GET", "/api/jobs", cookie=cookie)[0], 401)

@@ -14,8 +14,10 @@ const statuses = {
 };
 const controls = {
   queued: ["pause", "cancel"], downloading: ["pause", "cancel"], paused: ["resume", "cancel"],
+  failed: ["retry"],
 };
 const finished = new Set(["done", "failed", "cancelled"]);
+const running = new Set(["downloading", "importing", "pausing", "cancelling"]);
 let destinationConfig;
 let busy = false;
 let refreshing = false;
@@ -43,50 +45,72 @@ function action(label, callback) {
   return button;
 }
 
-function card(job) {
+function row(job, expanded) {
   const entry = node("li", "", "job");
-  const badge = node("span", statuses[job.status], "badge");
+  const details = document.createElement("details");
+  details.dataset.job = job.id;
+  details.open = expanded;
+  const percent = job.status === "downloading" && job.progress != null ? ` · ${job.progress}%` : "";
+  const badge = node("span", statuses[job.status] + percent, "badge");
   badge.dataset.state = job.status;
-  const top = node("div", "", "job-top");
-  top.append(node("strong", job.name), badge);
-  entry.append(top);
+  const summary = node("summary", "", "job-top");
+  summary.append(node("span", job.name, "job-name"), badge);
+  details.append(summary);
+  const body = node("div", "", "job-detail");
+  body.append(node("strong", job.name, "job-full-name"));
   const metadata = [destinations.get(job.destination) || "Previous destination"];
   if (job.downloaded != null) metadata.push(`${bytes(job.downloaded)} downloaded`);
   if (job.speed != null) metadata.push(`${bytes(job.speed)}/s`);
   if (job.progress != null && job.status !== "done") metadata.push(`${job.progress}%`);
-  entry.append(node("small", metadata.join(" · ")));
+  body.append(node("small", metadata.join(" · ")));
   if (["downloading", "importing"].includes(job.status)) {
     const progress = document.createElement("progress");
     progress.max = 100;
     if (job.progress != null) progress.value = job.progress;
     progress.setAttribute("aria-label", `${statuses[job.status]} ${job.name}`);
-    entry.append(progress);
+    body.append(progress);
   }
-  if (job.message) entry.append(node("p", job.message));
+  if (job.message) body.append(node("p", job.message));
   const actions = node("div", "", "actions job-actions");
   for (const verb of controls[job.status] || []) {
     actions.append(action(verb[0].toUpperCase() + verb.slice(1), () => {
       if (verb === "cancel" && !confirm("Cancel this download and discard its partial file?")) return;
-      mutate(`/api/jobs/${job.id}/${verb}`);
+      mutate(`/api/jobs/${job.id}/${verb}`, {}, verb === "retry" ? "Download requeued." : "");
     }));
   }
   if (finished.has(job.status)) {
     actions.append(action("Dismiss", () => mutate(`/api/history/${job.id}/clear`)));
   }
-  if (actions.childElementCount) entry.append(actions);
+  if (actions.childElementCount) body.append(actions);
+  details.append(body);
+  entry.append(details);
   return entry;
 }
 
 function render(jobs) {
+  const expanded = new Set([...document.querySelectorAll(".job details[open]")].map(
+    (detail) => detail.dataset.job
+  ));
+  const focusId = document.activeElement?.closest(".job details")?.dataset.job;
   const active = jobs.filter((job) => !finished.has(job.status)).reverse();
   transferInProgress = active.some((job) => job.status !== "paused");
   // Keep the running transfer first, with remaining jobs in queue order.
-  active.sort((a, b) => Number(b.status === "downloading") - Number(a.status === "downloading"));
+  active.sort((a, b) => Number(running.has(b.status)) - Number(running.has(a.status)));
   const completed = jobs.filter((job) => finished.has(job.status));
-  document.querySelector("#queue-count").textContent = `${active.length} in queue`;
-  queue.replaceChildren(...(active.length ? active.map(card) : [node("li", "Nothing queued.", "empty")]));
-  history.replaceChildren(...(completed.length ? completed.map(card) : [node("li", "No history yet.", "empty")]));
+  document.querySelector("#stat-queued").textContent = active.filter((j) => j.status === "queued").length;
+  document.querySelector("#stat-running").textContent = active.filter((j) => running.has(j.status)).length;
+  document.querySelector("#stat-done").textContent = completed.filter((j) => j.status === "done").length;
+  const rows = (items, empty) => items.length
+    ? items.map((job) => row(job, expanded.has(job.id)))
+    : [node("li", empty, "empty")];
+  queue.replaceChildren(...rows(active, "Nothing queued."));
+  history.replaceChildren(...rows(completed, "No history yet."));
   clearHistory.hidden = !completed.length;
+  if (focusId) {
+    [...document.querySelectorAll(".job details")].find(
+      (detail) => detail.dataset.job === focusId
+    )?.querySelector("summary").focus({preventScroll: true});
+  }
 }
 
 async function api(path, data) {

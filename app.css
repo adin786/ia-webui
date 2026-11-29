@@ -41,14 +41,22 @@ p { color: var(--muted); }
   display: flex; justify-content: space-between; align-items: center; gap: .75rem;
 }
 .page-header { min-height: 4rem; border-bottom: 1px solid var(--line); }
-.wordmark { display: inline-flex; align-items: center; gap: .55rem; font-weight: 700; text-decoration: none; }
+.wordmark { display: inline-flex; align-items: center; gap: .55rem; font-size: 1.18rem; font-weight: 750; }
 .mark {
   display: inline-grid; place-items: center; width: 2rem; height: 2rem;
   border-radius: .55rem; background: var(--soft); color: var(--accent); font-weight: 750;
 }
-.intro { margin: 2rem 0 1.25rem; }
-.intro p { margin-top: .45rem; }
-.eyebrow { display: block; color: var(--accent); font-size: .72rem; font-weight: 750; letter-spacing: .13em; margin-bottom: .4rem; }
+.info { position: relative; }
+.info summary {
+  display: grid; place-items: center; width: 2.75rem; min-height: 2.75rem;
+  border-radius: .5rem; color: var(--accent); cursor: pointer;
+}
+.info p {
+  position: absolute; z-index: 2; top: 100%; right: 0; width: min(16rem, 75vw);
+  border: 1px solid var(--line); border-radius: .55rem; background: var(--surface);
+  padding: .65rem .75rem; font-size: .85rem;
+}
+#download { margin-top: 1rem; }
 .card { padding: clamp(1rem, 4vw, 1.45rem); background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
 label { display: block; font-weight: 650; font-size: .9rem; }
 input, select, button {
@@ -68,21 +76,34 @@ button:disabled { opacity: .6; cursor: wait; }
 .compose-actions > div { min-width: 0; }
 .job-actions { margin-top: .55rem; }
 .job-actions button { flex-grow: 1; }
-.hint { margin-top: .65rem; font-size: .82rem; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: .9rem 0 0; }
+.stats div {
+  display: flex; flex-direction: column; gap: .05rem; padding: .4rem .55rem;
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+}
+.stats dt { font-size: .73rem; color: var(--muted); }
+.stats dd { margin: 0; font-size: 1.12rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 [role="status"]:empty { display: none; }
 [role="status"] { margin-top: .45rem; }
-section { margin-top: 1.65rem; }
-ul { list-style: none; padding: 0; margin: .55rem 0; display: grid; gap: .5rem; }
+section { margin-top: 1.1rem; }
+ul { list-style: none; padding: 0; margin: .45rem 0; display: grid; gap: .28rem; }
 li { overflow-wrap: anywhere; }
 .empty { border: 1px dashed var(--line); color: var(--muted); border-radius: .75rem; padding: 1rem; }
-.job { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; padding: .8rem 1rem; }
-.job-top { display: flex; justify-content: space-between; align-items: flex-start; gap: .65rem; }
+.job { background: var(--surface); border: 1px solid var(--line); border-radius: .55rem; }
+.job-top {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem;
+  padding: .3rem .65rem; min-height: 2.75rem; cursor: pointer;
+}
+.job-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .88rem; }
+.job-top::after { content: "›"; display: block; color: var(--muted); transform: rotate(90deg); }
+.job details[open] .job-top::after { transform: rotate(-90deg); }
+.job-detail { padding: .6rem .75rem .75rem; border-top: 1px solid var(--line); }
+.job-full-name { font-size: .87rem; }
 .job p { margin-top: .25rem; font-size: .88rem; }
 .job small { display: block; color: var(--muted); margin-top: .2rem; font-variant-numeric: tabular-nums; }
 .badge { flex-shrink: 0; border-radius: 2rem; padding: .12rem .55rem; background: var(--soft); color: var(--accent); font-size: .73rem; font-weight: 700; }
 .badge[data-state="done"] { color: var(--good); }
 .badge[data-state="failed"] { color: var(--bad); }
-#queue-count { color: var(--muted); font-size: .84rem; }
 progress { display: block; width: 100%; margin: .5rem 0; accent-color: var(--primary); }
 .signin { max-width: 25rem; margin-top: clamp(2rem, 8vh, 6rem); }
 .signin h1 { margin-top: .6rem; font-size: 2.35rem; }

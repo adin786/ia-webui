@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Archive Inbox · ia-webui</title>
+  <title>ia-webui</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <main>
     <header class="page-header">
-      <a class="wordmark" href="/"><span class="mark" aria-hidden="true">↓</span> ia-webui</a>
-      <button type="button" id="logout" class="secondary" hidden>Sign out</button>
+      <h1 class="wordmark"><span class="mark" aria-hidden="true">↓</span> ia-webui</h1>
+      <div class="actions">
+        <details class="info">
+          <summary aria-label="About ia-webui" title="Download Archive files directly to your server">ⓘ</summary>
+          <p id="about-app">Paste an Internet Archive file link. Your server downloads one file at a time, even if you close this page.</p>
+        </details>
+        <button type="button" id="logout" class="secondary" hidden>Sign out</button>
+      </div>
     </header>
-    <div class="intro">
-      <span class="eyebrow">INTERNET ARCHIVE DOWNLOADER</span>
-      <h1>Archive Inbox</h1>
-      <p>Send an Internet Archive file straight to your server.</p>
-    </div>
     <form id="download" class="card">
       <label for="url">Internet Archive file link</label>
       <input id="url" name="url" required type="url" maxlength="4096"
@@ -31,11 +32,15 @@
         </div>
         <button type="submit" disabled>Queue download</button>
       </div>
-      <p id="destination-hint" class="hint">Use the link for one file, not the collection page.</p>
       <p id="message" role="status"></p>
     </form>
+    <dl class="stats" aria-label="Download stats">
+      <div><dt>Queued</dt><dd id="stat-queued">–</dd></div>
+      <div><dt>In progress</dt><dd id="stat-running">–</dd></div>
+      <div><dt>Completed</dt><dd id="stat-done">–</dd></div>
+    </dl>
     <section aria-labelledby="queue-title">
-      <div class="section-heading"><h2 id="queue-title">Downloads</h2><span id="queue-count"></span></div>
+      <div class="section-heading"><h2 id="queue-title">Downloads</h2></div>
       <p id="connection" role="status"></p>
       <ul id="queue"></ul>
     </section>

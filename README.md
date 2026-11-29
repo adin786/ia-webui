@@ -29,7 +29,7 @@ I run a media server and wanted to send files from Internet Archive straight to 
 
 ## What it does
 
-- Queues one file at a time, with **live speed**, progress, pause, resume, and cancel.
+- Queues one file at a time, with **live speed**, progress, pause, resume, cancel, and retry.
 - Keeps a history you can clear without deleting the downloaded files.
 - Writes to a single folder out of the box. Add named destinations, file-type rules, or single-file ZIP extraction if you want them.
 - Supports an optional Internet Archive session for files your account can download.
@@ -95,7 +95,9 @@ directory = "documents"
 extensions = [".pdf", ".epub"]
 ```
 
-Directories are relative to `/downloads`. Keep them on the same mount as staging so publishing doesn't expose partial files or overwrite existing ones. Set `show_destinations = false` to always use the default. `extensions` and `unpack_single_zip` are optional per destination. Older JSON configs still work.
+Directories are relative to `/downloads`. Keep them on the same mount as staging so publishing doesn't expose partial files or overwrite existing ones. Set `show_destinations = false` to always use the default. `extensions` and `unpack_single_zip` are optional per destination.
+
+Upgrading from JSON settings? Use the TOML example to recreate your destinations and point `APP_CONFIG_FILE` at the new file. Your download history lives separately and needs no conversion.
 
 </details>
 
