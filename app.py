@@ -11,6 +11,7 @@ import stat
 import subprocess
 import threading
 import time
+import tomllib
 import uuid
 import zipfile
 from collections import deque
@@ -676,6 +677,17 @@ def load_auth():
     return auth["username"].encode(), bytes.fromhex(auth["salt"]), bytes.fromhex(auth["digest"])
 
 
+def load_config(path):
+    if not path:
+        return {}
+    file = Path(path)
+    # Legacy deployments can continue using their existing JSON settings.
+    if file.suffix.lower() == ".json":
+        return json.loads(file.read_text())
+    with file.open("rb") as stream:
+        return tomllib.load(stream)
+
+
 def main():
     os.umask(0o077)
     auth = load_auth()
@@ -685,8 +697,7 @@ def main():
         server.origins = {
             origin.strip() for origin in os.environ["PUBLIC_ORIGIN"].split(",") if origin.strip()
         }
-        config_file = os.environ.get("APP_CONFIG_FILE")
-        config = json.loads(Path(config_file).read_text()) if config_file else {}
+        config = load_config(os.environ.get("APP_CONFIG_FILE"))
         ia_file = os.environ.get("IA_CONFIG_FILE")
         server.inbox = Inbox(config=config, ia_config=Path(ia_file) if ia_file else None)
         threading.Thread(target=server.inbox.work, daemon=True).start()

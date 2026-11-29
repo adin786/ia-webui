@@ -1,20 +1,53 @@
-# ia-webui
+<h1 align="center">↓ ia-webui</h1>
 
-A small, unofficial web companion to the Internet Archive [`ia` CLI](https://archive.org/developers/internetarchive/cli.html).
-Paste a direct `https://archive.org/download/...` file URL and let your server
-download it. One worker, a persistent queue, progress and real transfer speed,
-pause/resume/cancel, and dismissible history. No database server or frontend
-build. Use it for files you are authorized to download; it does not bypass
-Archive permissions or collect whole items.
+<p align="center"><strong>Paste on your phone. Download on your server.</strong></p>
 
-See [the benchmark](BENCHMARKS.md) for image size, memory, CPU, and how the
-mobile UI and deployment compare with other self-hosted download managers.
+<p align="center">
+  <a href="https://github.com/adin786/ia-webui/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/adin786/ia-webui"></a>
+  <a href="https://github.com/adin786/ia-webui/actions/workflows/container.yml"><img alt="Container build status" src="https://github.com/adin786/ia-webui/actions/workflows/container.yml/badge.svg"></a>
+  <a href="https://github.com/adin786/ia-webui/pkgs/container/ia-webui"><img alt="Docker image on GHCR" src="https://img.shields.io/badge/Docker-GHCR-2496ED?logo=docker&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/adin786/ia-webui"></a>
+  <a href="#ai-disclosure"><img alt="100% vibe-coded" src="https://img.shields.io/badge/AI_disclosure-100%25_vibe--coded-8b5cf6"></a>
+</p>
+
+**ia-webui is a tiny, self-hosted web UI for downloading individual Internet Archive files directly to your server.** Paste an Archive file link, optionally pick a destination, and close the tab if you like. Your server handles the download, not your phone.
+
+I run a media server and wanted to send files from Internet Archive straight to my library without downloading them to my phone and copying them around afterward. The [official `ia` CLI](https://archive.org/developers/internetarchive/cli.html) already does the hard part. This is an unofficial, mobile-first UI on top of it.
+
+<p align="center">
+  <img src="docs/screenshots/queue-mobile.png" alt="ia-webui on a narrow screen with a URL box, download queue, speed and progress, and completed history" width="385">
+  <br><sub>Mobile view with demo downloads.</sub>
+</p>
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Install with Docker](#install-with-docker)
+- [Optional configuration](#optional-configuration)
+- [AI disclosure](#ai-disclosure)
+- [Contributing](#contributing)
+
+## What it does
+
+- Queues one file at a time, with **live speed**, progress, pause, resume, and cancel.
+- Keeps a history you can clear without deleting the downloaded files.
+- Writes to a single folder out of the box. Add named destinations, file-type rules, or single-file ZIP extraction if you want them.
+- Supports an optional Internet Archive session for files your account can download.
+
+The goal is **very low resource use and a simple install**: one small container, one download worker, no database server, and no frontend framework. It accepts direct `https://archive.org/download/...` file links, not whole collections, and doesn't bypass Archive permissions.
+
+<details>
+<summary>Desktop view</summary>
+
+![ia-webui desktop queue and history with demo data](docs/screenshots/queue-desktop.png)
+
+</details>
 
 ## Install with Docker
 
-The default image is `ghcr.io/adin786/ia-webui:latest` (amd64 and arm64).
-Use a version tag or digest for a pinned deployment. Save the example
-[`compose.yaml`](compose.yaml) to an empty directory, and run:
+Docker Compose is the recommended install method. The image is `ghcr.io/adin786/ia-webui:latest` for `amd64` and `arm64`. Use a [release tag](https://github.com/adin786/ia-webui/releases) if you want to pin a version.
+
+Save the example [`compose.yaml`](compose.yaml) in a new directory. Then create the folders and set a web password:
 
 ```sh
 install -d -m 0700 credentials state downloads
@@ -22,77 +55,61 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
   -v "$PWD/credentials:/credentials" \
   ghcr.io/adin786/ia-webui:latest \
   python /app/setup.py web --username admin
+```
+
+Set Compose's `user` to the UID/GID that owns those folders if it isn't `1000:1000`. Point your HTTPS reverse proxy at `127.0.0.1:8080`, then start the app with your actual HTTPS origin:
+
+```sh
 PUBLIC_ORIGIN=https://ia.example.org docker compose up -d
 ```
 
-Set Compose's `user` to the UID/GID that owns the directories if it isn't
-`1000:1000`. Put the app behind a trusted HTTPS reverse proxy forwarding to the
-loopback port `8080`. `PUBLIC_ORIGIN` must be the exact HTTPS URL without a path
-or trailing slash; separate multiple allowed origins with commas. Use a private
-network. Web sessions expire after eight hours or on restart.
+Open that URL and sign in as `admin`. Public downloads work without an Internet Archive account. The example binds to loopback; keep the backend private and access it through HTTPS.
 
-### Optional Archive login
+## Optional configuration
 
-Public downloads need no Archive credentials. If a file requires your authorized
-Archive session, run the same `docker run` command above with
-`python /app/setup.py archive` instead of `python /app/setup.py web --username admin`.
-Then enable `IA_CONFIG_FILE` and its secret in the example Compose. Setup prompts
-without echoing input and saves only session cookies, not the account password
-or S3 keys. Rerun setup if the session expires. Recreate the web container after
-replacing a file-backed Compose secret.
+<details>
+<summary><strong>Use an Internet Archive account for login-only files</strong></summary>
 
-`WEB_AUTH_FILE` points to a locally generated password hash file.
-`IA_CONFIG_FILE` points to the optional `ia` configuration file. Set both to
-paths mounted read-only; the app accepts Docker Compose secrets, or ordinary
-file mounts with `0400` or `0600` permissions readable by the runtime user.
-For local Compose, the secret source file's host permissions and ownership
-matter. Do not put credentials or state in Git. The browser only receives the
-app's separate, HttpOnly web session cookie.
+Repeat the `docker run` command from setup with `python /app/setup.py archive` instead. It prompts for your Archive login and saves session cookies, not your password. Uncomment `IA_CONFIG_FILE` and the matching `ia_session` secret in `compose.yaml`, then recreate the app container. Repeat setup if the session expires.
 
-### Optional reverse-proxy login
+`WEB_AUTH_FILE` and `IA_CONFIG_FILE` are paths inside the container. The example uses read-only Docker Compose secrets. Private `0400` or `0600` file mounts readable by the runtime user work too.
 
-Local login is on by default. If an existing reverse proxy already requires
-authentication for **all routes**, set `WEB_AUTH_MODE=proxy` and remove the
-`WEB_AUTH_FILE` setting and `web_auth` secret. This hides the app's sign-in page;
-the app then trusts the proxy to restrict access. Keep the backend inaccessible
-to users directly (e.g. bind only to loopback on the proxy host). The HTTPS
-origin check remains on. This does not change Archive account authentication.
+</details>
 
-## Optional destinations
+<details>
+<summary><strong>Choose where downloads go</strong></summary>
 
-With no configuration, files go directly to `/downloads`, the destination
-selector is hidden, and all file extensions are accepted. For named
-destinations, mount a read-only JSON file and set `APP_CONFIG_FILE` to its path:
+By default, files go to `/downloads`, the picker is hidden, and any file extension is accepted. To add destinations, copy [`ia-webui.example.toml`](ia-webui.example.toml) to `ia-webui.toml` and uncomment the `APP_CONFIG_FILE` and matching volume in `compose.yaml`.
 
-```json
-{
-  "default_destination": "general",
-  "show_destinations": true,
-  "staging": ".ia-webui-staging",
-  "destinations": {
-    "general": {"label": "Downloads", "directory": "general"},
-    "documents": {
-      "label": "Documents",
-      "directory": "documents",
-      "extensions": [".pdf", ".epub"],
-      "unpack_single_zip": true
-    }
-  }
-}
+```toml
+default_destination = "library"
+show_destinations = true
+
+[destinations.library]
+label = "Media library"
+directory = "media"
+
+[destinations.documents]
+label = "Documents"
+directory = "documents"
+extensions = [".pdf", ".epub"]
 ```
 
-Directories are relative to `/downloads` and must be on the same mount as the
-staging directory. Set `show_destinations` to `false` to always use the default.
-The optional extension list applies only to that destination. ZIP files stay
-intact unless `unpack_single_zip` is enabled; that mode extracts exactly one
-matching member. Completed files are published without overwriting existing
-files. Clearing history never deletes downloads. Pausing retains partial data;
-the CLI resumes it when the server supports ranges.
+Directories are relative to `/downloads`. Keep them on the same mount as staging so publishing doesn't expose partial files or overwrite existing ones. Set `show_destinations = false` to always use the default. `extensions` and `unpack_single_zip` are optional per destination. Older JSON configs still work.
 
-Downloads are limited to 32 GiB each, with 4 GiB of disk space held in reserve.
-Downloaded content is not scanned for malware; only queue trusted files.
+</details>
 
-## Develop locally
+<details>
+<summary><strong>Use your reverse proxy's login instead</strong></summary>
 
-Run tests with `python3 -m unittest -v`. Build with `docker build -t ia-webui .`.
-The browser UI is plain HTML, CSS and JavaScript with no third-party assets.
+Set `WEB_AUTH_MODE: proxy` and remove `WEB_AUTH_FILE` and its `web_auth` secret. The app then skips its own sign-in page. Only use this mode if your proxy authenticates **every route** and users cannot reach the backend directly. Archive account authentication is separate.
+
+</details>
+
+## AI disclosure
+
+**This app is 100% vibe-coded.** I used AI to write it around a workflow I needed on my own media server. It turned out to be a useful little self-hosted tool, so I'm sharing it in case it saves someone else the same hassle. That's how it was made, not a claim that it's been independently security-audited.
+
+## Contributing
+
+**Contributions are welcome.** Bug reports, ideas, and small pull requests that make the app simpler or better on phones are all appreciated. See [`AGENTS.md`](AGENTS.md) for the project guardrails and test commands. Licensed under [MIT](LICENSE).

@@ -1,0 +1,15 @@
+# Optional. Without this file, downloads go straight to /downloads.
+default_destination = "library"
+show_destinations = true
+staging = ".ia-webui-staging"
+
+[destinations.library]
+label = "Media library"
+directory = "media"
+
+[destinations.documents]
+label = "Documents"
+directory = "documents"
+extensions = [".pdf", ".epub"]
+# Off by default. When enabled, a ZIP must contain exactly one matching file.
+unpack_single_zip = true

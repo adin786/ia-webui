@@ -21,10 +21,11 @@ services:
       # WEB_AUTH_MODE: proxy  # Disable local login only behind an authenticated proxy.
       # For authenticated Archive downloads, uncomment this and the matching secret below.
       # IA_CONFIG_FILE: /run/secrets/ia_session
-      # For custom destinations, mount a JSON file and set APP_CONFIG_FILE to its path.
+      # APP_CONFIG_FILE: /config/ia-webui.toml
     volumes:
       - ./state:/state
       - ./downloads:/downloads
+      # - ./ia-webui.toml:/config/ia-webui.toml:ro
     secrets:
       - web_auth
       # - ia_session

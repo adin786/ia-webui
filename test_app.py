@@ -13,6 +13,7 @@ from app import (
     JobError,
     Server,
     Sessions,
+    load_config,
     load_destinations,
     parse_link,
     password_digest,
@@ -60,6 +61,25 @@ class InboxTests(unittest.TestCase):
             parse_link("https://archive.org/download/example/README", default[slug]),
             ("example", "README"),
         )
+
+    def test_loads_toml_and_legacy_json(self):
+        toml = self.root / "ia-webui.toml"
+        toml.write_text(
+            'default_destination = "documents"\n'
+            "[destinations.documents]\n"
+            'label = "Documents"\n'
+            'directory = "reading"\n'
+            'extensions = [".pdf", ".epub"]\n'
+            "unpack_single_zip = true\n"
+        )
+        config = load_config(toml)
+        self.assertEqual(config["destinations"]["documents"]["directory"], "reading")
+        options, key, show, _ = load_destinations(self.downloads, config)
+        self.assertEqual(options[key].extensions, {".pdf", ".epub"})
+        self.assertFalse(show)
+        legacy = self.root / "config.json"
+        legacy.write_text(json.dumps(config))
+        self.assertEqual(load_config(legacy), config)
 
     def test_rejects_other_hosts_and_unsafe_paths(self):
         for url in (
