@@ -34,7 +34,9 @@ I run a media server and wanted to send files from Internet Archive straight to 
 - Writes to a single folder out of the box. Add named destinations, file-type rules, or single-file ZIP extraction if you want them.
 - Supports an optional Internet Archive session for files your account can download.
 
-The goal is **very low resource use and a simple install**: one small container, one download worker, no database server, and no frontend framework. It accepts direct `https://archive.org/download/...` file links, not whole collections, and doesn't bypass Archive permissions.
+The goal is **very low resource use and a simple install**: one small container, one download worker, no database server, and no frontend framework. It accepts direct `https://archive.org/download/...` file links, including individual files linked from inside ZIPs, not whole collections. It doesn't bypass Archive permissions.
+
+Regular downloads use `ia`. For a ZIP member the app streams just that member from Archive.org using the same session. Some member endpoints don't support resuming; those downloads restart from the beginning after a pause.
 
 <details>
 <summary>Desktop view</summary>

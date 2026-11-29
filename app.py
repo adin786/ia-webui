@@ -9,6 +9,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -133,13 +134,26 @@ def parse_link(url, destination):
         or len(parts) < 4
         or parts[:2] != ["", "download"]
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}", parts[2])
-        or not all(safe_name(name) for name in parts[3:])
     ):
         raise JobError("Paste a direct https://archive.org/download/... file link.")
+    path = parts[3:]
+    outer = None
+    if len(path) >= 2 and path[-2].lower().endswith(".zip"):
+        outer = "/".join(path[:-1])
+        member = path[-1].split("/")
+        if not all(map(safe_name, path[:-1] + member)):
+            raise JobError("Invalid ZIP member path.")
+        name = member[-1]
+        file = "/".join(member)
+    else:
+        if not all(map(safe_name, path)):
+            raise JobError("Invalid Archive file path.")
+        name = path[-1]
+        file = "/".join(path)
     allowed = destination.extensions | ({".zip"} if destination.unpack_single_zip else set())
-    if destination.extensions and Path(parts[-1]).suffix.lower() not in allowed:
+    if destination.extensions and Path(name).suffix.lower() not in allowed:
         raise JobError("This file type is not accepted by the selected destination.")
-    return parts[2], "/".join(parts[3:])
+    return parts[2], file, outer
 
 
 def prepare_file(source, directory, destination):
@@ -229,10 +243,10 @@ class Inbox:
         key = key if self.show_destinations and key is not None else self.default
         if not isinstance(key, str) or key not in self.destinations:
             raise JobError("Choose a configured destination.")
-        item, file = parse_link(url, self.destinations[key])
+        item, file, outer = parse_link(url, self.destinations[key])
         with self.lock:
             active = [job for job in self.jobs if job["status"] in ACTIVE]
-            self.check_queue_capacity(active, item, file, key)
+            self.check_queue_capacity(active, item, file, key, outer)
             history = [job for job in self.jobs if job["status"] not in ACTIVE][-30:]
             self.jobs = history + active
             self.jobs.append(
@@ -240,6 +254,7 @@ class Inbox:
                     "id": uuid.uuid4().hex,
                     "item": item,
                     "file": file,
+                    "outer": outer,
                     "destination": key,
                     "status": "queued",
                     "progress": None,
@@ -249,11 +264,13 @@ class Inbox:
             self.save()
             self.lock.notify()
 
-    def check_queue_capacity(self, active, item, file, key):
+    def check_queue_capacity(self, active, item, file, key, outer):
         if len(active) >= 20:
             raise JobError("Queue is full. Wait for a download to finish.")
         if any(
-            (job["item"], job["file"], job["destination"]) == (item, file, key) for job in active
+            (job["item"], job["file"], job["destination"], job.get("outer"))
+            == (item, file, key, outer)
+            for job in active
         ):
             raise JobError("This file is already queued.")
 
@@ -319,7 +336,7 @@ class Inbox:
                 if key not in self.destinations:
                     raise JobError("This destination is no longer configured.")
                 active = [candidate for candidate in self.jobs if candidate["status"] in ACTIVE]
-                self.check_queue_capacity(active, job["item"], job["file"], key)
+                self.check_queue_capacity(active, job["item"], job["file"], key, job.get("outer"))
                 job.update(status="queued", progress=None, message="", interruptions=0)
                 self.jobs.remove(job)
                 self.jobs.append(job)
@@ -371,6 +388,16 @@ class Inbox:
             "2",
             f"{job['item']}/{job['file']}",
         ]
+        if outer := job.get("outer"):
+            command = [
+                sys.executable,
+                str(ASSETS / "zip_member.py"),
+                job["item"],
+                outer,
+                job["file"],
+                str(source),
+                *([str(self.ia_config)] if self.ia_config else []),
+            ]
         with self.lock:
             self.check_download_state(job)
             resumed = self.downloaded_bytes(job) > 0

@@ -2,6 +2,7 @@
 !Dockerfile
 !app.py
 !setup.py
+!zip_member.py
 !index.html
 !login.html
 !app.css

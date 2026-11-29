@@ -55,13 +55,23 @@ class InboxTests(unittest.TestCase):
         self.assertFalse(show)
         self.assertEqual(default[slug].directory, self.downloads)
         self.assertEqual(
-            parse_link(LINK, default[slug]), ("example", "Printed Matter/Some Book.zip")
+            parse_link(LINK, default[slug]), ("example", "Printed Matter/Some Book.zip", None)
         )
         self.assertFalse(default[slug].unpack_single_zip)
         self.assertEqual(
             parse_link("https://archive.org/download/example/README", default[slug]),
-            ("example", "README"),
+            ("example", "README", None),
         )
+
+    def test_parse_zip_member(self):
+        destination = self.inbox.destinations["documents"]
+        url = "https://archive.org/download/example/folder/collection.zip/Books%2FSome%20Book.zip"
+        self.assertEqual(
+            parse_link(url, destination),
+            ("example", "Books/Some Book.zip", "folder/collection.zip"),
+        )
+        with self.assertRaises(JobError):
+            parse_link(url.replace("Books%2F", "%2E%2E%2F"), destination)
 
     def test_settings_are_toml_only(self):
         toml = self.root / "ia-webui.toml"
