@@ -1,0 +1,218 @@
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from app import (
+    Handler,
+    Inbox,
+    JobError,
+    Server,
+    Sessions,
+    load_destinations,
+    parse_link,
+    password_digest,
+    prepare_file,
+    private_file,
+)
+
+LINK = "https://archive.org/download/example/Printed%20Matter/Some%20Book.zip"
+
+
+class InboxTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch("app.MIN_FREE", 0))
+        self.root = Path(temp.name)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.downloads = self.root / "downloads"
+        self.downloads.mkdir()
+        self.config = {
+            "default_destination": "general",
+            "show_destinations": True,
+            "destinations": {
+                "general": {"label": "General", "directory": "general"},
+                "documents": {
+                    "label": "Documents",
+                    "directory": "reading",
+                    "extensions": [".pdf", ".epub"],
+                    "unpack_single_zip": True,
+                },
+            },
+        }
+        self.inbox = Inbox(self.state, self.downloads, self.config)
+
+    def test_default_accepts_any_extension_and_hides_selector(self):
+        default, slug, show, _ = load_destinations(self.downloads, {})
+        self.assertFalse(show)
+        self.assertEqual(default[slug].directory, self.downloads)
+        self.assertEqual(
+            parse_link(LINK, default[slug]), ("example", "Printed Matter/Some Book.zip")
+        )
+        self.assertFalse(default[slug].unpack_single_zip)
+        self.assertEqual(
+            parse_link("https://archive.org/download/example/README", default[slug]),
+            ("example", "README"),
+        )
+
+    def test_rejects_other_hosts_and_unsafe_paths(self):
+        for url in (
+            LINK.replace("archive.org/", "archive.org.evil.invalid/"),
+            LINK.replace("https:", "http:"),
+            LINK.replace("archive.org/", "archive.org@evil.invalid/"),
+            LINK.replace("Printed%20Matter", "%2e%2e"),
+            LINK.replace("Printed%20Matter", "x%2fy"),
+            LINK + "?token=sensitive",
+            "https://archive.org/details/example",
+        ):
+            with self.subTest(url=url), self.assertRaises(JobError):
+                parse_link(url, self.inbox.destinations["general"])
+        with self.assertRaises(ValueError):
+            load_destinations(self.downloads, {"staging": "../outside"})
+        with self.assertRaises(JobError):
+            self.inbox.add("https://archive.org/download/example/test.bin", "documents")
+
+    def test_hide_selector_forces_default(self):
+        config = dict(self.config, show_destinations=False)
+        inbox = Inbox(self.state, self.downloads, config)
+        inbox.add(LINK, "documents")
+        self.assertEqual(inbox.jobs[0]["destination"], "general")
+
+    def test_legacy_queue_preserves_partial_and_destination(self):
+        self.inbox.add(LINK, "documents")
+        job = self.inbox.jobs[0]
+        part = self.inbox.staging / job["id"] / "download" / job["file"]
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"partial")
+        job["platform"] = job.pop("destination")
+        self.inbox.update(job, status="downloading")
+        restarted = Inbox(self.state, self.downloads, self.config)
+        self.assertEqual(restarted.jobs[0]["destination"], "documents")
+        self.assertEqual(restarted.jobs[0]["status"], "queued")
+        self.assertEqual(part.read_bytes(), b"partial")
+
+    def test_resume_cancel_and_history(self):
+        self.inbox.add(LINK, "documents")
+        self.inbox.add(LINK, "general")
+        active, complete = self.inbox.jobs
+        target = self.downloads / "saved.bin"
+        target.write_bytes(b"finished")
+        self.inbox.update(complete, status="done")
+        self.inbox.control(active["id"], "pause")
+        self.assertEqual(active["status"], "paused")
+        self.assertEqual(self.inbox.clear_history(), 1)
+        self.assertTrue(target.is_file())
+        self.inbox.control(active["id"], "resume")
+        self.assertEqual(active["status"], "queued")
+        self.inbox.control(active["id"], "cancel")
+        self.assertEqual(active["status"], "cancelled")
+        self.assertEqual(self.inbox.clear_history(active["id"]), 1)
+
+    def test_optional_zip_extraction_and_no_overwrite(self):
+        self.inbox.add(LINK, "documents")
+        job = self.inbox.jobs[0]
+        stage = self.inbox.staging / job["id"]
+        target = self.downloads / "reading/book.pdf"
+
+        def fake_download(_, area):
+            archive = area / "fixture.zip"
+            with zipfile.ZipFile(archive, "w") as file:
+                file.writestr("nested/book.pdf", "test data")
+                file.writestr("notes.txt", "ignored")
+            return archive
+
+        with patch.object(self.inbox, "download", side_effect=fake_download):
+            self.assertEqual(self.inbox.run_job(job, stage), "book.pdf")
+            self.assertEqual(target.read_bytes(), b"test data")
+            target.unlink()
+            target.write_bytes(b"existing")
+            with self.assertRaisesRegex(JobError, "not overwritten"):
+                self.inbox.run_job(job, stage)
+        self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_rejects_zip_traversal(self):
+        archive = self.root / "test.zip"
+        with zipfile.ZipFile(archive, "w") as file:
+            file.writestr("../../unsafe.pdf", "test")
+        with self.assertRaisesRegex(JobError, "unsafe"):
+            prepare_file(archive, self.root, self.inbox.destinations["documents"])
+
+    def test_require_private_credentials(self):
+        path = self.root / "example.secret"
+        path.touch(mode=0o600)
+        self.assertEqual(private_file(path), path)
+        path.chmod(0o644)
+        with self.assertRaises(RuntimeError):
+            private_file(path)
+
+    def test_login_routes(self):
+        with Server(("127.0.0.1", 0), Handler) as server:
+            password = "example for test only"
+            salt = bytes(16)
+            origin = "https://ia.example.org"
+            server.auth = (b"admin", salt, password_digest(password.encode(), salt))
+            server.origins = {origin}
+            server.sessions = Sessions()
+            server.inbox = self.inbox
+            service = threading.Thread(target=server.serve_forever)
+            service.start()
+
+            def request(method, path, data=None, cookie="", origin=origin):
+                conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+                try:
+                    headers = {
+                        "Origin": origin,
+                        "Content-Type": "application/json",
+                        "Cookie": cookie,
+                    }
+                    body = json.dumps(data).encode() if data is not None else None
+                    conn.request(method, path, body, headers)
+                    response = conn.getresponse()
+                    payload = response.read()
+                    return response.status, response.headers, payload
+                finally:
+                    conn.close()
+
+            try:
+                self.assertEqual(request("GET", "/")[0], 303)
+                self.assertEqual(request("POST", "/api/history/clear", {})[0], 401)
+                login = {"username": "admin", "password": password}
+                self.assertEqual(
+                    request("POST", "/api/login", login, origin="https://other")[0], 403
+                )
+                status, headers, _ = request("POST", "/api/login", login)
+                self.assertEqual(status, 200)
+                session = headers["Set-Cookie"]
+                for attribute in ("__Host-ia-webui=", "Secure", "HttpOnly", "SameSite=Strict"):
+                    self.assertIn(attribute, session)
+                cookie = session.split(";", 1)[0]
+                status, _, payload = request("GET", "/api/destinations", cookie=cookie)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(payload)["default"], "general")
+                self.assertEqual(request("POST", "/api/jobs", {"url": LINK}, cookie=cookie)[0], 202)
+                self.assertEqual(request("POST", "/api/history/clear", {}, cookie=cookie)[0], 200)
+                self.assertEqual(self.inbox.jobs[0]["status"], "queued")
+                self.assertEqual(request("POST", "/api/logout", {}, cookie=cookie)[0], 200)
+                self.assertEqual(request("GET", "/api/jobs", cookie=cookie)[0], 401)
+                server.auth = None  # A trusted proxy is now the only authentication boundary.
+                self.assertEqual(request("GET", "/")[0], 200)
+                self.assertEqual(request("GET", "/login")[0], 303)
+                self.assertFalse(json.loads(request("GET", "/api/destinations")[2])["web_login"])
+                self.assertEqual(request("POST", "/api/login", login)[0], 404)
+                self.assertEqual(
+                    request("POST", "/api/jobs", {"url": LINK}, origin="https://other")[0],
+                    403,
+                )
+            finally:
+                server.shutdown()
+                service.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

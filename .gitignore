@@ -1,0 +1,6 @@
+/.env
+/credentials/
+/state/
+/downloads/
+__pycache__/
+.ruff_cache/

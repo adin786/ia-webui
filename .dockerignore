@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!app.py
+!setup.py
+!index.html
+!login.html
+!app.css
+!app.js
+!login.js

@@ -1,0 +1,36 @@
+services:
+  ia-webui:
+    image: ghcr.io/adin786/ia-webui:latest
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your HTTPS app URL}
+      WEB_AUTH_FILE: /run/secrets/web_auth
+      # WEB_AUTH_MODE: proxy  # Disable local login only behind an authenticated proxy.
+      # For authenticated Archive downloads, uncomment this and the matching secret below.
+      # IA_CONFIG_FILE: /run/secrets/ia_session
+      # For custom destinations, mount a JSON file and set APP_CONFIG_FILE to its path.
+    volumes:
+      - ./state:/state
+      - ./downloads:/downloads
+    secrets:
+      - web_auth
+      # - ia_session
+
+secrets:
+  web_auth:
+    file: ./credentials/web.json
+  # ia_session:
+  #   file: ./credentials/ia.ini

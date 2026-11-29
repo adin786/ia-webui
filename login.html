@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · ia-webui</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="signin">
+    <span class="mark" aria-hidden="true">↓</span>
+    <h1>Archive Inbox</h1>
+    <p>Sign in to download files from Internet Archive.</p>
+    <form id="login" class="card" action="/api/login" method="post">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username"
+             autocapitalize="off" spellcheck="false" maxlength="128" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             maxlength="128" required>
+      <button type="submit">Sign in</button>
+      <p id="login-message" role="status"></p>
+    </form>
+  </main>
+</body>
+</html>
