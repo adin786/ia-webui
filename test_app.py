@@ -130,6 +130,53 @@ class InboxTests(unittest.TestCase):
         inbox.add(LINK, "documents")
         self.assertEqual(inbox.jobs[0]["destination"], "general")
 
+    def test_format_override_keeps_zip_intact_but_not_unsafe_urls(self):
+        with self.assertRaisesRegex(JobError, "override is not enabled"):
+            self.inbox.add(LINK, "documents", True)
+        inbox = Inbox(self.state, self.downloads, dict(self.config, allow_extension_override=True))
+        with self.assertRaises(JobError):
+            inbox.add(LINK.replace("Printed%20Matter", "%2e%2e"), "documents", True)
+        inbox.add(LINK, "documents", True)
+        job = inbox.jobs[0]
+
+        def fake_download(_, area):
+            archive = area / "fixture.zip"
+            archive.write_bytes(b"archive preserved")
+            return archive
+
+        with patch.object(inbox, "download", side_effect=fake_download):
+            inbox.run_job(job, inbox.staging / job["id"])
+        self.assertEqual(
+            (self.downloads / "reading/fixture.zip").read_bytes(), b"archive preserved"
+        )
+
+    def test_move_updates_pending_job_and_moves_finished_file_without_overwriting(self):
+        self.inbox.add(LINK, "general")
+        job = self.inbox.jobs[0]
+        self.inbox.move(job["id"], "documents")
+        self.assertEqual(job["destination"], "documents")
+        self.inbox.update(job, status="downloading")
+        with self.assertRaisesRegex(JobError, "Pause"):
+            self.inbox.move(job["id"], "general")
+        original = self.downloads / "reading/book.pdf"
+        target = self.downloads / "general/book.pdf"
+        for file in (original, target):
+            file.parent.mkdir()
+            file.write_bytes(file.parent.name.encode())
+        self.inbox.update(job, status="done", message="Imported book.pdf")
+        with self.assertRaisesRegex(JobError, "already contains"):
+            self.inbox.move(job["id"], "general")
+        self.assertEqual(original.read_bytes(), b"reading")
+        self.assertEqual(target.read_bytes(), b"general")
+        target.unlink()
+        self.inbox.move(job["id"], "general")
+        self.assertEqual(job["destination"], "general")
+        self.assertFalse(original.exists())
+        self.assertEqual(target.read_bytes(), b"reading")
+        target.write_bytes(b"replaced")
+        with self.assertRaisesRegex(JobError, "has changed"):
+            self.inbox.move(job["id"], "documents")
+
     def test_legacy_queue_preserves_partial_and_destination(self):
         self.inbox.add(LINK, "documents")
         job = self.inbox.jobs[0]
@@ -248,6 +295,12 @@ class InboxTests(unittest.TestCase):
                 retry_path = f"/api/jobs/{self.inbox.jobs[0]['id']}/retry"
                 self.assertEqual(request("POST", retry_path, {}, cookie=cookie)[0], 200)
                 self.assertEqual(self.inbox.jobs[0]["status"], "queued")
+                move_path = f"/api/jobs/{self.inbox.jobs[0]['id']}/move"
+                self.assertEqual(
+                    request("POST", move_path, {"destination": "documents"}, cookie=cookie)[0],
+                    200,
+                )
+                self.assertEqual(self.inbox.jobs[0]["destination"], "documents")
                 self.assertEqual(request("POST", "/api/logout", {}, cookie=cookie)[0], 200)
                 self.assertEqual(request("GET", "/api/jobs", cookie=cookie)[0], 401)
                 server.auth = None  # A trusted proxy is now the only authentication boundary.

@@ -118,7 +118,13 @@ def safe_name(name):
     )
 
 
-def parse_link(url, destination):
+def check_file_type(name, destination, override=False):
+    allowed = destination.extensions | ({".zip"} if destination.unpack_single_zip else set())
+    if not override and destination.extensions and Path(name).suffix.lower() not in allowed:
+        raise JobError("This file type is not accepted by the selected destination.")
+
+
+def parse_link(url, destination, override=False):
     if not isinstance(url, str) or len(url) > 4096:
         raise JobError("Paste a valid file URL.")
     try:
@@ -150,14 +156,12 @@ def parse_link(url, destination):
             raise JobError("Invalid Archive file path.")
         name = path[-1]
         file = "/".join(path)
-    allowed = destination.extensions | ({".zip"} if destination.unpack_single_zip else set())
-    if destination.extensions and Path(name).suffix.lower() not in allowed:
-        raise JobError("This file type is not accepted by the selected destination.")
+    check_file_type(name, destination, override)
     return parts[2], file, outer
 
 
-def prepare_file(source, directory, destination):
-    if not destination.unpack_single_zip or source.suffix.lower() != ".zip":
+def prepare_file(source, directory, destination, override=False):
+    if override or not destination.unpack_single_zip or source.suffix.lower() != ".zip":
         os.chmod(source, 0o644)
         return source
     try:
@@ -198,12 +202,16 @@ def prepare_file(source, directory, destination):
 
 class Inbox:
     def __init__(self, state=STATE, downloads=DOWNLOADS, config=None, ia_config=None):
+        config = config or {}
         self.queue_file = state / "queue.json"
         self.downloads = downloads
         self.ia_config = ia_config
         self.destinations, self.default, self.show_destinations, self.staging = load_destinations(
-            downloads, config or {}
+            downloads, config
         )
+        self.allow_override = config.get("allow_extension_override", False)
+        if not isinstance(self.allow_override, bool):
+            raise ValueError("allow_extension_override must be a boolean.")
         self.staging.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.Condition()
         self.transfer = None
@@ -239,11 +247,16 @@ class Inbox:
         temp.write_text(json.dumps(self.jobs))
         temp.replace(self.queue_file)
 
-    def add(self, url, key=None):
+    def check_override(self, override):
+        if not isinstance(override, bool) or (override and not self.allow_override):
+            raise JobError("The file-type override is not enabled.")
+
+    def add(self, url, key=None, override=False):
+        self.check_override(override)
         key = key if self.show_destinations and key is not None else self.default
         if not isinstance(key, str) or key not in self.destinations:
             raise JobError("Choose a configured destination.")
-        item, file, outer = parse_link(url, self.destinations[key])
+        item, file, outer = parse_link(url, self.destinations[key], override)
         with self.lock:
             active = [job for job in self.jobs if job["status"] in ACTIVE]
             self.check_queue_capacity(active, item, file, key, outer)
@@ -256,6 +269,7 @@ class Inbox:
                     "file": file,
                     "outer": outer,
                     "destination": key,
+                    "keep_as_is": override,
                     "status": "queued",
                     "progress": None,
                     "message": "",
@@ -283,6 +297,7 @@ class Inbox:
                     "name": job["file"].rsplit("/", 1)[-1],
                     "speed": None,
                     "downloaded": None,
+                    "keep_as_is": job.get("keep_as_is", False),
                 }
                 if job["status"] in {"downloading", "paused", "pausing"}:
                     item["downloaded"] = self.downloaded_bytes(job)
@@ -355,6 +370,81 @@ class Inbox:
                 shutil.rmtree(self.staging / job_id, ignore_errors=True)
             elif status == "queued":
                 self.lock.notify()
+
+    def move(self, job_id, key, override=False):
+        self.check_override(override)
+        if not isinstance(key, str) or key not in self.destinations:
+            raise JobError("Choose a configured destination.")
+        with self.lock:
+            job = next((job for job in self.jobs if job["id"] == job_id), None)
+            if job is None:
+                raise JobError("Download not found.")
+            if job["status"] not in {"queued", "paused", "failed", "done"}:
+                raise JobError("Pause the download before changing its destination.")
+            if job["status"] == "done":
+                self.move_finished(job, key, override)
+                return
+            check_file_type(job["file"], self.destinations[key], override)
+            if key != job["destination"] and any(
+                (j["item"], j["file"], j["destination"], j.get("outer"))
+                == (job["item"], job["file"], key, job.get("outer"))
+                for j in self.jobs
+                if j["status"] in ACTIVE
+            ):
+                raise JobError("This file is already queued for that destination.")
+            self.update(job, destination=key, keep_as_is=override)
+
+    def move_finished(self, job, key, override):
+        original = self.destinations.get(job["destination"])
+        destination = self.destinations[key]
+        if original is None:
+            raise JobError("The original destination is no longer configured.")
+        message = job.get("message", "")
+        name = job.get("saved_name") or (
+            message.removeprefix("Imported ") if message.startswith("Imported ") else ""
+        )
+        if not safe_name(name):
+            raise JobError("The saved filename could not be identified.")
+        # A move never extracts or transforms a completed file.
+        if (
+            not override
+            and destination.extensions
+            and Path(name).suffix.lower() not in destination.extensions
+        ):
+            raise JobError("This file type is not accepted by the selected destination.")
+        if original.directory.resolve() != original.directory or (
+            destination.directory.resolve() != destination.directory
+        ):
+            raise JobError("The source or destination uses a symbolic link.")
+        source, target = (d.directory / name for d in (original, destination))
+        try:
+            info = source.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise JobError("The original file is not a regular file.")
+            fingerprint = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+            if job.get("saved_identity", fingerprint) != fingerprint:
+                raise JobError("The original file has changed. Nothing was moved.")
+            if source == target:
+                self.update(job, destination=key)
+                return
+            destination.directory.mkdir(parents=True, exist_ok=True)
+            os.link(source, target, follow_symlinks=False)
+        except FileExistsError:
+            raise JobError("The destination already contains that filename.") from None
+        except OSError:
+            raise JobError("Could not move the saved file. Check that it still exists.") from None
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise JobError("Could not remove the original; the move was undone.") from None
+        self.update(
+            job,
+            destination=key,
+            saved_name=name,
+            saved_identity=fingerprint,
+            message=f"Imported {name}",
+        )
 
     def check_download_state(self, job):
         if job["status"] in {"pausing", "cancelling"}:
@@ -456,7 +546,7 @@ class Inbox:
         if unpacked.exists():
             shutil.rmtree(unpacked)
         unpacked.mkdir()
-        ready = prepare_file(source, unpacked, destination)
+        ready = prepare_file(source, unpacked, destination, job.get("keep_as_is", False))
         library.mkdir(parents=True, exist_ok=True)
         target = library / ready.name
         try:
@@ -489,10 +579,21 @@ class Inbox:
                     "cancelling": ("cancelled", ""),
                 }.get(job["status"], outcome)
                 self.update(
-                    job, status=status, progress=100 if status == "done" else None, message=message
+                    job,
+                    status=status,
+                    progress=100 if status == "done" else None,
+                    message=message,
+                    **self.saved_file(job, name) if status == "done" else {},
                 )
                 if status != "paused":
                     shutil.rmtree(folder, ignore_errors=True)
+
+    def saved_file(self, job, name):
+        saved = {"saved_name": name}
+        with suppress(OSError):
+            info = (self.destinations[job["destination"]].directory / name).stat()
+            saved["saved_identity"] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+        return saved
 
 
 class Server(ThreadingHTTPServer):
@@ -623,6 +724,7 @@ class Handler(BaseHTTPRequestHandler):
                     "show": inbox.show_destinations,
                     "items": [{"id": k, "label": v.label} for k, v in inbox.destinations.items()],
                     "web_login": self.server.auth is not None,
+                    "allow_override": inbox.allow_override,
                 },
             )
         else:
@@ -630,9 +732,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         control = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(pause|resume|cancel|retry)", self.path)
+        move = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/move", self.path)
         history = re.fullmatch(r"/api/history(?:/([a-f0-9]{32}))?/clear", self.path)
         if (
             not control
+            and not move
             and not history
             and self.path not in {"/api/login", "/api/logout", "/api/jobs"}
         ):
@@ -672,7 +776,11 @@ class Handler(BaseHTTPRequestHandler):
             if history:
                 self.json_response(200, {"removed": self.server.inbox.clear_history(history[1])})
                 return
-            self.server.inbox.add(data["url"], data.get("destination"))
+            if move:
+                self.server.inbox.move(move[1], data["destination"], data.get("override", False))
+                self.json_response(200, {"updated": True})
+                return
+            self.server.inbox.add(data["url"], data.get("destination"), data.get("override", False))
         except (ValueError, KeyError, TypeError, AttributeError):
             self.json_response(400, {"error": "Invalid submission."})
         except JobError as error:

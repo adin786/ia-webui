@@ -76,6 +76,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .compose-actions > div { min-width: 0; }
 .job-actions { margin-top: .55rem; }
 .job-actions button { flex-grow: 1; }
+.check-option { display: flex; gap: .4rem; align-items: center; min-height: 2.75rem; }
+.check-option input { width: 1.1rem; min-height: 1.1rem; margin: 0 .1rem 0 0; }
+.move-form { border-top: 1px solid var(--line); padding-top: .65rem; margin-top: .65rem; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: .9rem 0 0; }
 .stats div {
   display: flex; flex-direction: column; gap: .05rem; padding: .4rem .55rem;

@@ -7,6 +7,7 @@ const history = document.querySelector("#history");
 const clearHistory = document.querySelector("#clear-history");
 const submit = form.querySelector("button[type=submit]");
 const destinations = new Map();
+const moveDrafts = new Map();
 const statuses = {
   queued: "Queued", downloading: "Downloading", importing: "Finishing",
   pausing: "Pausing…", paused: "Paused", cancelling: "Cancelling…",
@@ -18,6 +19,7 @@ const controls = {
 };
 const finished = new Set(["done", "failed", "cancelled"]);
 const running = new Set(["downloading", "importing", "pausing", "cancelling"]);
+const movable = new Set(["queued", "paused", "failed", "done"]);
 let destinationConfig;
 let busy = false;
 let refreshing = false;
@@ -43,6 +45,39 @@ function action(label, callback) {
   button.type = "button";
   button.addEventListener("click", callback);
   return button;
+}
+
+function moveForm(job, entry) {
+  const draft = moveDrafts.get(job.id);
+  const box = node("div", "", "move-form");
+  const label = node("label", "Move to");
+  const select = document.createElement("select");
+  for (const [id, name] of destinations) select.append(new Option(name, id));
+  select.value = draft.destination;
+  select.addEventListener("change", () => { draft.destination = select.value; });
+  label.append(select);
+  box.append(label);
+  if (destinationConfig.allow_override) {
+    const check = node("label", "", "check-option");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = draft.override;
+    input.addEventListener("change", () => { draft.override = input.checked; });
+    check.append(input, document.createTextNode(" Keep file as-is"));
+    box.append(check);
+  }
+  const actions = node("div", "", "actions job-actions");
+  actions.append(action(job.status === "done" ? "Move file" : "Save destination", async () => {
+    if (await mutate(`/api/jobs/${job.id}/move`, draft, "Destination updated.")) {
+      moveDrafts.delete(job.id);
+      document.querySelector(`.job details[data-job="${job.id}"] .move-form`)?.remove();
+    }
+  }), action("Close", () => {
+    moveDrafts.delete(job.id);
+    entry.querySelector(".move-form")?.remove();
+  }));
+  box.append(actions);
+  return box;
 }
 
 function row(job, expanded) {
@@ -81,13 +116,31 @@ function row(job, expanded) {
   if (finished.has(job.status)) {
     actions.append(action("Dismiss", () => mutate(`/api/history/${job.id}/clear`)));
   }
+  if (destinationConfig.show && (destinations.size > 1 || destinationConfig.allow_override)) {
+    if (movable.has(job.status)) {
+      actions.append(action(job.status === "done" ? "Move…" : "Change destination…", () => {
+        if (moveDrafts.has(job.id)) return;
+        moveDrafts.set(job.id, {
+          destination: destinations.has(job.destination) ? job.destination : destinationConfig.default,
+          override: job.keep_as_is,
+        });
+        body.append(moveForm(job, entry));
+        body.querySelector(".move-form select").focus();
+      }));
+    } else if (job.status === "downloading") {
+      body.append(node("small", "Pause to change the destination."));
+    }
+  }
   if (actions.childElementCount) body.append(actions);
+  if (moveDrafts.has(job.id) && movable.has(job.status)) body.append(moveForm(job, entry));
   details.append(body);
   entry.append(details);
   return entry;
 }
 
 function render(jobs) {
+  const editable = new Set(jobs.filter((job) => movable.has(job.status)).map((job) => job.id));
+  for (const id of moveDrafts.keys()) if (!editable.has(id)) moveDrafts.delete(id);
   const expanded = new Set([...document.querySelectorAll(".job details[open]")].map(
     (detail) => detail.dataset.job
   ));
@@ -130,7 +183,7 @@ async function api(path, data) {
 async function refresh() {
   // Keep a focused queue action in place for keyboard users.
   if (busy || refreshing || !destinationConfig || document.hidden ||
-      document.activeElement?.matches(".job-actions button:focus-visible")) return;
+      document.activeElement?.matches(".job-actions button:focus-visible, .move-form :focus")) return;
   refreshing = true;
   try {
     const jobs = await api("/api/jobs");
@@ -148,7 +201,7 @@ async function refresh() {
 }
 
 async function mutate(path, data = {}, success = "") {
-  if (busy) return;
+  if (busy) return false;
   busy = true;
   submit.disabled = true;
   try {
@@ -158,8 +211,10 @@ async function mutate(path, data = {}, success = "") {
     const jobs = await api("/api/jobs");
     previous = JSON.stringify(jobs);
     render(jobs);
+    return true;
   } catch (error) {
     message.textContent = error.message;
+    return false;
   } finally {
     busy = false;
     submit.disabled = false;
@@ -168,7 +223,9 @@ async function mutate(path, data = {}, success = "") {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  mutate("/api/jobs", Object.fromEntries(new FormData(form)), "Added to the queue.");
+  const fields = Object.fromEntries(new FormData(form));
+  fields.override = form.elements.override.checked;
+  mutate("/api/jobs", fields, "Added to the queue.");
 });
 clearHistory.addEventListener("click", () => {
   if (confirm("Clear finished entries? Your downloaded files will stay on disk.")) {
@@ -196,6 +253,7 @@ async function init() {
     select.value = destinationConfig.default;
     select.disabled = !destinationConfig.show;
     document.querySelector("#destination-control").hidden = !destinationConfig.show;
+    document.querySelector("#override-option").hidden = !destinationConfig.allow_override;
     document.querySelector("#logout").hidden = !destinationConfig.web_login;
     submit.disabled = false;
     await refresh();

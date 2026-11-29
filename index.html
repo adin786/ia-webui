@@ -32,6 +32,10 @@
         </div>
         <button type="submit" disabled>Queue download</button>
       </div>
+      <label id="override-option" class="check-option" hidden>
+        <input type="checkbox" name="override"> Keep file as-is
+        <span title="Skip file-type checks and ZIP extraction for this download.">ⓘ</span>
+      </label>
       <p id="message" role="status"></p>
     </form>
     <dl class="stats" aria-label="Download stats">

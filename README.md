@@ -32,6 +32,7 @@ I run a media server and wanted to send files from Internet Archive straight to 
 - Queues one file at a time, with **live speed**, progress, pause, resume, cancel, and retry.
 - Keeps a history you can clear without deleting the downloaded files.
 - Writes to a single folder out of the box. Add named destinations, file-type rules, or single-file ZIP extraction if you want them.
+- Change the folder for a queued or paused download, or move a finished file without overwriting an existing one.
 - Supports an optional Internet Archive session for files your account can download.
 
 The goal is **very low resource use and a simple install**: one small container, one download worker, no database server, and no frontend framework. It accepts direct `https://archive.org/download/...` file links, including individual files linked from inside ZIPs, not whole collections. It doesn't bypass Archive permissions.
@@ -98,6 +99,8 @@ extensions = [".pdf", ".epub"]
 ```
 
 Directories are relative to `/downloads`. Keep them on the same mount as staging so publishing doesn't expose partial files or overwrite existing ones. Set `show_destinations = false` to always use the default. `extensions` and `unpack_single_zip` are optional per destination.
+
+Set `allow_extension_override = true` to expose **Keep file as-is**. It skips the selected destination's extension check and ZIP extraction for that job. Unsafe paths and duplicate output filenames are still blocked. To change a running job's destination, pause it first. A completed job's **Move…** button moves the existing file; it doesn't download or unpack it again.
 
 Upgrading from JSON settings? Use the TOML example to recreate your destinations and point `APP_CONFIG_FILE` at the new file. Your download history lives separately and needs no conversion.
 

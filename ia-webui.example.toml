@@ -1,6 +1,8 @@
 # Optional. Without this file, downloads go straight to /downloads.
 default_destination = "library"
 show_destinations = true
+# Opt in to "Keep file as-is" in the UI.
+allow_extension_override = false
 staging = ".ia-webui-staging"
 
 [destinations.library]
