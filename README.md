@@ -29,7 +29,7 @@ I run a media server and wanted to send files from Internet Archive straight to 
 
 ## What it does
 
-- Queues one file at a time, with **live speed**, progress, pause, resume, cancel, and retry.
+- Queues one file at a time, with **live speed**, file sizes, progress, pause, resume, cancel, and retry.
 - Keeps a history you can clear without deleting the downloaded files.
 - Writes to a single folder out of the box. Add named destinations, file-type rules, or single-file ZIP extraction if you want them.
 - Change the folder for a queued or paused download, or move a finished file without overwriting an existing one.

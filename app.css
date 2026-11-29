@@ -94,11 +94,14 @@ li { overflow-wrap: anywhere; }
 .empty { border: 1px dashed var(--line); color: var(--muted); border-radius: .75rem; padding: 1rem; }
 .job { background: var(--surface); border: 1px solid var(--line); border-radius: .55rem; }
 .job-top {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: .4rem;
   padding: .3rem .65rem; min-height: 2.75rem; cursor: pointer;
 }
 .job-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .88rem; }
-.job-top::after { content: "›"; display: block; color: var(--muted); transform: rotate(90deg); }
+.job-size { grid-column: 2; white-space: nowrap; color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.job-size:empty { display: none; }
+.job-top .badge { grid-column: 3; }
+.job-top::after { content: "›"; grid-column: 4; display: block; color: var(--muted); transform: rotate(90deg); }
 .job details[open] .job-top::after { transform: rotate(-90deg); }
 .job-detail { padding: .6rem .75rem .75rem; border-top: 1px solid var(--line); }
 .job-full-name { font-size: .87rem; }

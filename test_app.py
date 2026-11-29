@@ -20,6 +20,7 @@ from app import (
     password_digest,
     prepare_file,
     private_file,
+    reported_total,
 )
 
 LINK = "https://archive.org/download/example/Printed%20Matter/Some%20Book.zip"
@@ -62,6 +63,22 @@ class InboxTests(unittest.TestCase):
             parse_link("https://archive.org/download/example/README", default[slug]),
             ("example", "README", None),
         )
+
+    def test_reads_sizes_from_cli_and_archive_member_output(self):
+        self.assertEqual(reported_total(b"0%|          | 1.00k/128M [00:05]"), 128 * 1024**2)
+        self.assertEqual(reported_total(b"0%| | 0.00/2.00GiB [00:00]"), 2 * 1024**3)
+        self.assertEqual(reported_total(b"IA_WEBUI_TOTAL=1234567\n"), 1234567)
+        self.assertIsNone(reported_total(b"Archive has not reported a size."))
+
+    def test_existing_history_recovers_size_from_saved_file(self):
+        self.inbox.add(LINK, "general")
+        job = self.inbox.jobs[0]
+        output = self.downloads / "general" / "saved.pdf"
+        output.parent.mkdir()
+        output.write_bytes(b"saved file")
+        self.inbox.update(job, status="done", message="Imported saved.pdf")
+        restored = Inbox(self.state, self.downloads, self.config)
+        self.assertEqual(restored.snapshot()[0]["size"], 10)
 
     def test_parse_zip_member(self):
         destination = self.inbox.destinations["documents"]

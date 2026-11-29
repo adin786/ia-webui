@@ -118,6 +118,25 @@ def safe_name(name):
     )
 
 
+def reported_total(output):
+    # ia uses tqdm's byte units; the ZIP-member worker can report exact bytes.
+    exact = re.findall(rb"IA_WEBUI_TOTAL=(\d{1,12})\n", output)
+    if exact:
+        total = int(exact[-1])
+    else:
+        matches = re.findall(
+            rb"\|\s+\d+(?:\.\d+)?[kKMGTPEZY]?(?:iB)?/"
+            rb"(\d+(?:\.\d+)?)([kKMGTPEZY]?)(?:iB)?\s+\[",
+            output,
+        )
+        if not matches:
+            return None
+        number, prefix = matches[-1]
+        magnitude = b" KMGTPEZY".index(prefix.upper() or b" ")
+        total = round(float(number) * 1024**magnitude)
+    return total if 0 < total <= MAX_BYTES else None
+
+
 def check_file_type(name, destination, override=False):
     allowed = destination.extensions | ({".zip"} if destination.unpack_single_zip else set())
     if not override and destination.extensions and Path(name).suffix.lower() not in allowed:
@@ -219,6 +238,7 @@ class Inbox:
         self.jobs = json.loads(self.queue_file.read_text()) if self.queue_file.exists() else []
         for job in self.jobs:
             job.setdefault("destination", job.pop("platform", self.default))
+            job.pop("total_size", None)
             if job["status"] == "pausing":
                 job.update(status="paused", progress=None)
             elif job["status"] == "paused":
@@ -240,6 +260,18 @@ class Inbox:
                 job.update(status="queued", progress=None)
             elif (folder := self.staging / job["id"]).exists():
                 shutil.rmtree(folder)
+            if job["status"] == "done" and "saved_size" not in job:
+                destination = self.destinations.get(job["destination"])
+                name = self.saved_filename(job)
+                if (
+                    destination
+                    and name
+                    and destination.directory.resolve() == destination.directory
+                ):
+                    with suppress(OSError):
+                        info = (destination.directory / name).lstat()
+                        if stat.S_ISREG(info.st_mode):
+                            job["saved_size"] = info.st_size
         self.save()
 
     def save(self):
@@ -298,6 +330,9 @@ class Inbox:
                     "speed": None,
                     "downloaded": None,
                     "keep_as_is": job.get("keep_as_is", False),
+                    "size": job.get("saved_size")
+                    if job["status"] == "done"
+                    else job.get("total_size"),
                 }
                 if job["status"] in {"downloading", "paused", "pausing"}:
                     item["downloaded"] = self.downloaded_bytes(job)
@@ -353,6 +388,7 @@ class Inbox:
                 active = [candidate for candidate in self.jobs if candidate["status"] in ACTIVE]
                 self.check_queue_capacity(active, job["item"], job["file"], key, job.get("outer"))
                 job.update(status="queued", progress=None, message="", interruptions=0)
+                job.pop("total_size", None)
                 self.jobs.remove(job)
                 self.jobs.append(job)
                 self.save()
@@ -399,11 +435,8 @@ class Inbox:
         destination = self.destinations[key]
         if original is None:
             raise JobError("The original destination is no longer configured.")
-        message = job.get("message", "")
-        name = job.get("saved_name") or (
-            message.removeprefix("Imported ") if message.startswith("Imported ") else ""
-        )
-        if not safe_name(name):
+        name = self.saved_filename(job)
+        if not name:
             raise JobError("The saved filename could not be identified.")
         # A move never extracts or transforms a completed file.
         if (
@@ -442,9 +475,18 @@ class Inbox:
             job,
             destination=key,
             saved_name=name,
+            saved_size=info.st_size,
             saved_identity=fingerprint,
             message=f"Imported {name}",
         )
+
+    @staticmethod
+    def saved_filename(job):
+        message = job.get("message", "")
+        name = job.get("saved_name") or (
+            message.removeprefix("Imported ") if message.startswith("Imported ") else ""
+        )
+        return name if safe_name(name) else None
 
     def check_download_state(self, job):
         if job["status"] in {"pausing", "cancelling"}:
@@ -499,6 +541,9 @@ class Inbox:
                 tail = b""
                 while chunk := cli.stderr.read1(4096):
                     tail = (tail + chunk)[-4096:]
+                    if (not resumed or job.get("outer")) and (total := reported_total(tail)):
+                        with self.lock:
+                            job["total_size"] = total
                     # The CLI reports percent of the remaining HTTP response on resume.
                     if not resumed and b"|" in chunk:
                         matches = re.findall(rb"(?<!\d)(\d{1,3})%\|", tail)
@@ -578,6 +623,8 @@ class Inbox:
                     "pausing": ("paused", ""),
                     "cancelling": ("cancelled", ""),
                 }.get(job["status"], outcome)
+                if status not in {"paused", "done"}:
+                    job.pop("total_size", None)
                 self.update(
                     job,
                     status=status,
@@ -593,6 +640,7 @@ class Inbox:
         with suppress(OSError):
             info = (self.destinations[job["destination"]].directory / name).stat()
             saved["saved_identity"] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+            saved["saved_size"] = info.st_size
         return saved
 
 

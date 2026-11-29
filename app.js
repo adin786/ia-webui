@@ -35,6 +35,7 @@ function node(tag, text, className) {
 }
 
 function bytes(value) {
+  if (value < 1024) return `${value} B`;
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GiB`;
   if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MiB`;
   return `${Math.round(value / 1024)} KiB`;
@@ -89,12 +90,19 @@ function row(job, expanded) {
   const badge = node("span", statuses[job.status] + percent, "badge");
   badge.dataset.state = job.status;
   const summary = node("summary", "", "job-top");
-  summary.append(node("span", job.name, "job-name"), badge);
+  const size = job.size != null ? bytes(job.size)
+    : job.downloaded != null ? `${bytes(job.downloaded)} ↓` : "";
+  summary.append(node("span", job.name, "job-name"), node("span", size, "job-size"), badge);
   details.append(summary);
   const body = node("div", "", "job-detail");
   body.append(node("strong", job.name, "job-full-name"));
   const metadata = [destinations.get(job.destination) || "Previous destination"];
-  if (job.downloaded != null) metadata.push(`${bytes(job.downloaded)} downloaded`);
+  if (job.downloaded != null) {
+    const total = job.size == null ? "" : ` of ${bytes(job.size)}`;
+    metadata.push(`${bytes(job.downloaded)}${total} downloaded`);
+  } else if (job.size != null) {
+    metadata.push(bytes(job.size));
+  }
   if (job.speed != null) metadata.push(`${bytes(job.speed)}/s`);
   if (job.progress != null && job.status !== "done") metadata.push(`${job.progress}%`);
   body.append(node("small", metadata.join(" · ")));

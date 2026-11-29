@@ -73,6 +73,8 @@ def transfer(session, url, target):
             total = int(length) if length.isdecimal() else None
         if total is not None and not 0 < total <= MAX_BYTES:
             raise TransferError("Archive file is empty or exceeds the size limit.")
+        if total is not None:
+            print(f"IA_WEBUI_TOTAL={total}", file=sys.stderr, flush=True)
         written = offset
         last_report = 0
         with target.open("ab" if offset else "wb") as stream:
