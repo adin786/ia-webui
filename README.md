@@ -7,6 +7,9 @@ pause/resume/cancel, and dismissible history. No database server or frontend
 build. Use it for files you are authorized to download; it does not bypass
 Archive permissions or collect whole items.
 
+See [the benchmark](BENCHMARKS.md) for image size, memory, CPU, and how the
+mobile UI and deployment compare with other self-hosted download managers.
+
 ## Install with Docker
 
 The default image is `ghcr.io/adin786/ia-webui:latest` (amd64 and arm64).
